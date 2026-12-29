@@ -52,13 +52,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavHostController
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.PermissionState
 import com.google.accompanist.permissions.rememberPermissionState
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import org.kiwix.kiwixmobile.core.R
 import org.kiwix.kiwixmobile.core.R.string
 import org.kiwix.kiwixmobile.core.extensions.ActivityExtensions.safelyConsumeObservable
@@ -129,13 +127,10 @@ fun ReaderScreenRoute(
   }
 
   DisposableEffect(Unit) {
+    viewModel.readerWebViewManager.webViewList().forEach { it.onResume() }
     onDispose {
       viewModel.onImageSelected(null)
-      runCatching {
-        viewModel.viewModelScope.launch {
-          viewModel.readerWebViewManager.destroyAllTabs()
-        }
-      }.onFailure { it.printStackTrace() }
+      viewModel.readerWebViewManager.webViewList().forEach { it.onPause() }
     }
   }
   CollectFileSearched(navHostController, viewModel)

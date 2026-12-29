@@ -98,6 +98,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 const val ACTION_GET_CONTENT = "GET_CONTENT"
 const val GET_CONTENT_SHORTCUT_ID = "get_content_shortcut"
+private const val LAUNCH_INTENT_HANDLED_KEY = "launch_intent_handled"
 
 @AndroidEntryPoint
 class KiwixMainActivity : CoreMainActivity() {
@@ -142,11 +143,13 @@ class KiwixMainActivity : CoreMainActivity() {
       actionMode?.finish()
     }
   private val pendingIntentFlow = MutableStateFlow<Intent?>(null)
+  private var isLaunchIntentHandled = false
 
   @Suppress("LongMethod")
   @OptIn(ExperimentalPermissionsApi::class)
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    isLaunchIntentHandled = savedInstanceState?.getBoolean(LAUNCH_INTENT_HANDLED_KEY) == true
     setContent {
       val pendingIntent by pendingIntentFlow.collectAsState()
       snackBarHostState = remember { SnackbarHostState() }
@@ -204,6 +207,7 @@ class KiwixMainActivity : CoreMainActivity() {
               // Wait until Compose view hierarchy is ready
               delay(HUNDERED.toLong().milliseconds)
               handleAllIntents(intent)
+              isLaunchIntentHandled = true
               pendingIntentFlow.value = null
             }
           }
@@ -211,9 +215,16 @@ class KiwixMainActivity : CoreMainActivity() {
       DialogHost(alertDialogShower)
     }
     runMigrations()
-    intent?.let {
-      pendingIntentFlow.value = it
+    if (!isLaunchIntentHandled) {
+      intent?.let {
+        pendingIntentFlow.value = it
+      }
     }
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putBoolean(LAUNCH_INTENT_HANDLED_KEY, isLaunchIntentHandled)
   }
 
   private fun runMigrations() {

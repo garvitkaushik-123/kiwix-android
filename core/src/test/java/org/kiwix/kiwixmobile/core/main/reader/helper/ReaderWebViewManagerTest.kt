@@ -597,6 +597,25 @@ class ReaderWebViewManagerTest {
     }
 
     @Test
+    fun `destroyAllTabs keeps tabs when shouldDestroy returns false`() = runTest {
+      val webView = mockk<KiwixWebView>(relaxed = true)
+      val tabs = listOf(webView)
+      tabsState.value = TabsManager.TabsState(tabs, 0)
+      var checkedTabs: List<KiwixWebView>? = null
+
+      readerWebViewManager.destroyAllTabs {
+        checkedTabs = it
+        false
+      }
+
+      assertThat(checkedTabs).isEqualTo(tabs)
+      verify(exactly = 0) {
+        webView.destroy()
+        tabsManager.closeAllTabs()
+      }
+    }
+
+    @Test
     fun `destroyAllTabs clears tabs when destroy throws`() = runTest {
       val webView = mockk<KiwixWebView>()
       every { webView.stopLoading() } just Runs

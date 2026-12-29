@@ -354,6 +354,59 @@ internal class CoreReaderViewModelTest {
     }
 
     @Nested
+    inner class KeepTabsBetweenScreens {
+      private val shouldDestroyTabs = mutableListOf<(List<KiwixWebView>) -> Boolean>()
+
+      @BeforeEach
+      fun captureShouldDestroyTabs() {
+        coEvery { readerWebViewManager.destroyAllTabs(capture(shouldDestroyTabs)) } just Runs
+      }
+
+      @Test
+      fun initialize_firstTime_destroysExistingTabs() = runTest {
+        every { mockWebView.isBoundTo(viewModel) } returns true
+
+        viewModel.initialize(coreMainActivity, alertDialogShower)
+        advanceUntilIdle()
+
+        assertThat(shouldDestroyTabs.last().invoke(listOf(mockWebView))).isTrue()
+      }
+
+      @Test
+      fun initialize_againInSameActivity_keepsTabsBoundToViewModel() = runTest {
+        every { mockWebView.isBoundTo(viewModel) } returns true
+
+        viewModel.initialize(coreMainActivity, alertDialogShower)
+        viewModel.initialize(coreMainActivity, alertDialogShower)
+        advanceUntilIdle()
+
+        assertThat(shouldDestroyTabs.last().invoke(listOf(mockWebView))).isFalse()
+      }
+
+      @Test
+      fun initialize_againInSameActivity_destroysTabsBoundToAnotherViewModel() = runTest {
+        every { mockWebView.isBoundTo(viewModel) } returns false
+
+        viewModel.initialize(coreMainActivity, alertDialogShower)
+        viewModel.initialize(coreMainActivity, alertDialogShower)
+        advanceUntilIdle()
+
+        assertThat(shouldDestroyTabs.last().invoke(listOf(mockWebView))).isTrue()
+      }
+
+      @Test
+      fun initialize_afterActivityRecreation_destroysTabs() = runTest {
+        every { mockWebView.isBoundTo(viewModel) } returns true
+
+        viewModel.initialize(coreMainActivity, alertDialogShower)
+        viewModel.initialize(mockk(), alertDialogShower)
+        advanceUntilIdle()
+
+        assertThat(shouldDestroyTabs.last().invoke(listOf(mockWebView))).isTrue()
+      }
+    }
+
+    @Nested
     inner class SetupDocumentParser {
       @Test
       fun initialize_loadsDocumentParserJsFromAssets() = runTest {
@@ -2212,7 +2265,7 @@ internal class CoreReaderViewModelTest {
           )
         } returns ZimFileManager.OpenZimResult.Success(zimFileReader)
         every { viewModel.isBrandedApp() } returns false
-        coEvery { readerWebViewManager.destroyAllTabs() } just Runs
+        coEvery { readerWebViewManager.destroyAllTabs(any()) } just Runs
         coEvery { kiwixPermissionChecker.hasReadExternalStoragePermission() } returns true
         coEvery { viewModel.updateTitle() } just Runs
         coEvery { viewModel.observeBookmarks(zimFileReader) } just Runs
@@ -2223,7 +2276,7 @@ internal class CoreReaderViewModelTest {
         viewModel.openZimFile(zimReaderSource)
         advanceUntilIdle()
 
-        coVerify { readerWebViewManager.destroyAllTabs() }
+        coVerify { readerWebViewManager.destroyAllTabs(any()) }
         assertThat(viewModel.uiState.value.showNoBookOpenInReader).isFalse()
         coVerify { readerWebViewManager.openPage(zimReaderContainer.mainPage, mockWebView) }
         verify { readerMenuState.onFileOpened(any()) }
@@ -2237,7 +2290,7 @@ internal class CoreReaderViewModelTest {
         val viewModel = spyk(viewModel)
 
         every { viewModel.isBrandedApp() } returns false
-        coEvery { readerWebViewManager.destroyAllTabs() } just Runs
+        coEvery { readerWebViewManager.destroyAllTabs(any()) } just Runs
         coEvery { kiwixPermissionChecker.hasReadExternalStoragePermission() } returns true
 
         val zimReaderSource = mockk<ZimReaderSource>()
@@ -2263,7 +2316,7 @@ internal class CoreReaderViewModelTest {
           viewModel.openZimFile(zimReaderSource)
           advanceUntilIdle()
 
-          coVerify { readerWebViewManager.destroyAllTabs() }
+          coVerify { readerWebViewManager.destroyAllTabs(any()) }
           coVerify { viewModel.exitBook() }
 
           invalidZimLambdaSlot.captured.invoke()
@@ -2905,6 +2958,45 @@ internal class CoreReaderViewModelTest {
     }
 
     @Test
+    fun keptTabs_selectsCurrentTabWithoutRestoringFromDatabase() = runTest {
+      val historyItems = listOf(mockk<WebViewHistoryItem>())
+      val onCompleteCallback = mockk<suspend () -> Unit>(relaxed = true)
+      every { readerWebViewManager.webViewList() } returns listOf(mockWebView)
+      every { readerWebViewManager.currentWebViewIndex } returns 1
+      viewModel.initialize(coreMainActivity, alertDialogShower)
+      advanceUntilIdle()
+      viewModel.updateUiStateForTest { copy(showTabSwitcher = true, loading = true, progress = 30) }
+
+      viewModel.restoreTabs(historyItems, 0, onCompleteCallback)
+      advanceUntilIdle()
+
+      coVerify(exactly = 0) { readerWebViewManager.restoreTabs(any(), any(), any()) }
+      coVerify { readerWebViewManager.setCurrentWebViewIndex(1, any()) }
+      coVerify { onCompleteCallback.invoke() }
+      assertThat(viewModel.uiState.value.showTabSwitcher).isFalse()
+      assertThat(viewModel.uiState.value.loading).isFalse()
+    }
+
+    @Test
+    fun keptTabsReplacedBeforeRestore_restoresFromDatabase() = runTest {
+      val historyItems = listOf(mockk<WebViewHistoryItem>())
+      val onCompleteCallback = mockk<suspend () -> Unit>(relaxed = true)
+      every { readerWebViewManager.webViewList() } returns listOf(mockWebView)
+      viewModel.initialize(coreMainActivity, alertDialogShower)
+      advanceUntilIdle()
+      every { readerWebViewManager.webViewList() } returns listOf(mockk<KiwixWebView>(relaxed = true))
+      coEvery {
+        readerWebViewManager.restoreTabs(historyItems, 0, any())
+      } returns ReaderWebViewManager.RestoreTabsResult.TabsRestored
+
+      viewModel.restoreTabs(historyItems, 0, onCompleteCallback)
+      advanceUntilIdle()
+
+      coVerify { readerWebViewManager.restoreTabs(historyItems, 0, any()) }
+      coVerify { readerWebViewManager.setCurrentWebViewIndex(0, any()) }
+    }
+
+    @Test
     fun stateErrorInRestoringTabs_showsToast() = runTest {
       val historyItems = listOf(mockk<WebViewHistoryItem>())
       val onCompleteCallback = mockk<suspend () -> Unit>(relaxed = true)
@@ -3183,6 +3275,22 @@ internal class CoreReaderViewModelTest {
 
       coVerify { donationDialogHandler.attemptToShowDonationPopup() }
     }
+
+  @Test
+  fun onCleared_destroysOnlyTabsBoundToViewModel() = runTest {
+    val shouldDestroyTabs = slot<(List<KiwixWebView>) -> Boolean>()
+    val otherWebView = mockk<KiwixWebView>()
+    coEvery { readerWebViewManager.destroyAllTabs(capture(shouldDestroyTabs)) } just Runs
+    every { mockWebView.isBoundTo(viewModel) } returns true
+    every { otherWebView.isBoundTo(viewModel) } returns false
+    every { pendingSearchItemManager.consume() } returns null
+
+    viewModel.onCleared()
+    advanceUntilIdle()
+
+    assertThat(shouldDestroyTabs.captured.invoke(listOf(mockWebView))).isTrue()
+    assertThat(shouldDestroyTabs.captured.invoke(listOf(otherWebView))).isFalse()
+  }
 
   @Test
   fun onCleared_cleansUpAllResourcesAndManagers() {

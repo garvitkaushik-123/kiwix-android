@@ -146,6 +146,7 @@ import org.kiwix.kiwixmobile.core.utils.files.Log
 import org.kiwix.kiwixmobile.core.utils.titleToEntryPath
 import org.kiwix.kiwixmobile.core.utils.urlSuffixToParsableUrl
 import java.io.File
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -325,6 +326,8 @@ abstract class CoreReaderViewModel(
   private var hideBackToTopJob: Job? = null
   private var pdfJob: Job? = null
   private var actionMode: ActionMode? = null
+  private var initializedActivity: WeakReference<CoreMainActivity>? = null
+  private var keptWebViews: List<KiwixWebView> = emptyList()
 
   private data class PendingImageSelection(
     val callback: (Uri?) -> Unit,
@@ -1847,15 +1850,22 @@ abstract class CoreReaderViewModel(
     currentTab: Int,
     onComplete: suspend () -> Unit
   ) {
-    val result = readerWebViewManager.restoreTabs(
-      webViewHistoryItemList,
-      currentTab,
-      newTabConfig("", shouldLoadUrl = false, selectTab = false)
-    )
+    val isTabsKept = keptWebViews.isNotEmpty() && keptWebViews == readerWebViewManager.webViewList()
+    keptWebViews = emptyList()
+    val result = if (isTabsKept) {
+      hideProgressBar()
+      ReaderWebViewManager.RestoreTabsResult.TabsRestored
+    } else {
+      readerWebViewManager.restoreTabs(
+        webViewHistoryItemList,
+        currentTab,
+        newTabConfig("", shouldLoadUrl = false, selectTab = false)
+      )
+    }
     when (result) {
       ReaderWebViewManager.RestoreTabsResult.TabsRestored -> {
         updateState { copy(showTabSwitcher = false) }
-        selectTab(currentTab)
+        selectTab(if (isTabsKept) readerWebViewManager.currentWebViewIndex else currentTab)
         onComplete.invoke()
         readerMenuState?.showWebViewOptions(urlIsValid())
       }
@@ -1998,6 +2008,12 @@ abstract class CoreReaderViewModel(
     coreMainActivity: CoreMainActivity,
     alertDialogShower: AlertDialogShower
   ) {
+    val isSameActivity = initializedActivity?.get() === coreMainActivity
+    initializedActivity = WeakReference(coreMainActivity)
+    readerWebViewManager.destroyAllTabs { webViews ->
+      !isSameActivity || webViews.any { !it.isBoundTo(this) }
+    }
+    keptWebViews = readerWebViewManager.webViewList()
     observeCoroutineFlows()
     setupDocumentParser()
     setTtsCallback()
@@ -2227,6 +2243,11 @@ abstract class CoreReaderViewModel(
     findInPageManager.stop()
     onImageSelected(null)
     cameraPhotoFileManager.discardPendingCapture()
+    CoroutineScope(mainDispatcher).launch {
+      readerWebViewManager.destroyAllTabs { webViews ->
+        webViews.any { it.isBoundTo(this@CoreReaderViewModel) }
+      }
+    }
   }
 
   protected fun mainDispatcherImmediate() = mainDispatcher.immediate

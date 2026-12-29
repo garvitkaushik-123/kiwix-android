@@ -116,6 +116,8 @@ open class KiwixWebView constructor(
     webChromeClient = kiwixWebChromeClient
   }
 
+  fun isBoundTo(webViewCallback: WebViewCallback): Boolean = callback === webViewCallback
+
   override fun performLongClick(): Boolean {
     val result = hitTestResult
     if (result.type == HitTestResult.SRC_ANCHOR_TYPE) {

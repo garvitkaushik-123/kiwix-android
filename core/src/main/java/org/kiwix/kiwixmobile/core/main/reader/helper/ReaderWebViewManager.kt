@@ -219,8 +219,9 @@ class ReaderWebViewManager @Inject constructor(
     }
   }
 
-  suspend fun destroyAllTabs() {
+  suspend fun destroyAllTabs(shouldDestroy: (List<KiwixWebView>) -> Boolean = { true }) {
     readerSessionManager.withTabsMutationLock {
+      if (!shouldDestroy(webViewList())) return@withTabsMutationLock
       runCatching {
         withContext(mainDispatcher.immediate) {
           webViewList().apply {
